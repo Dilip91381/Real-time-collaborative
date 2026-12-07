@@ -1,16 +1,42 @@
-# React + Vite
+# Taskflow
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+Taskflow is a Vite + React dashboard with a separate Express API backend.
 
-Currently, two official plugins are available:
+## Frontend
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+From the project directory:
 
-## React Compiler
+```sh
+npm install
+npm run dev
+```
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+## Backend setup
 
-## Expanding the ESLint configuration
+The backend is in `server/`. Its MongoDB URI is required to start the API.
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+1. Install backend packages:
+
+   ```sh
+   cd server
+   npm install
+   ```
+
+2. Copy `server/.env.example` to `server/.env` and set `MONGODB_URI` to your MongoDB connection string. The example uses a local MongoDB database at `mongodb://127.0.0.1:27017/taskflow`.
+3. Start the API from `server/`:
+
+   ```sh
+   npm run dev
+   ```
+
+The API listens on port `5000` by default. `GET /api/health` returns the API and MongoDB connection status; it returns HTTP 503 until MongoDB is connected. `CLIENT_ORIGIN` controls the frontend origin allowed by CORS.
+
+## Backend files
+
+- `server/package.json` defines the backend dependencies and start scripts.
+- `server/.env.example` documents the required environment variables; copy it to the ignored `server/.env` for local settings.
+- `server/src/app.js` configures Express middleware and the database health endpoint.
+- `server/src/config/database.js` validates `MONGODB_URI` and connects Mongoose.
+- `server/src/server.js` loads environment variables, connects before listening, and handles shutdown signals.
+
+The current frontend task records are in `src/data/tasks.js`. They contain `id`, `title`, `description`, `status`, `priority`, `category`, `dueDate`, `assignee`, and `assigneeColor`; the frontend currently keeps task state in memory.
