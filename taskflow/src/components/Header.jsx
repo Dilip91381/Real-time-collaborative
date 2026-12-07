@@ -1,3 +1,5 @@
+import { useState } from 'react'
+
 export default function Header({
   search,
   onSearchChange,
@@ -11,12 +13,22 @@ export default function Header({
   showCompleted,
   onToggleCompleted,
 }) {
+  const [workspaceMenu, setWorkspaceMenu] = useState(false)
+  const [moreMenu, setMoreMenu] = useState(false)
+
   return (
     <header className="header">
       <div className="workspace-heading">
         <div className="heading-title">
-          <h1>Publications</h1>
-          <button className="heading-menu" aria-label="Workspace menu">⌄</button>
+          <h1><span className="breadcrumb-brand">G-Take</span><span className="breadcrumb-divider">/</span><span>Publications</span><span className="breadcrumb-divider">/</span><span className="breadcrumb-muted">Blogspot</span></h1>
+          <button className="heading-menu" aria-label="Workspace menu" onClick={() => setWorkspaceMenu((value) => !value)}>⌄</button>
+          {workspaceMenu && (
+            <div className="workspace-menu">
+              <button onClick={() => setWorkspaceMenu(false)}>Publications</button>
+              <button onClick={() => setWorkspaceMenu(false)}>Product design</button>
+              <button onClick={() => setWorkspaceMenu(false)}>Marketing</button>
+            </div>
+          )}
         </div>
         <nav className="view-tabs" aria-label="Task view">
           {['List', 'Board', 'Calendar'].map((item) => (
@@ -33,7 +45,14 @@ export default function Header({
       </div>
       <div className="header-actions">
         <button className="add-task-button" onClick={onAddTask}><span>+</span> Add task</button>
-        <button className="more-button" aria-label="More workspace actions">•••</button>
+        <button className="more-button" aria-label="More workspace actions" onClick={() => setMoreMenu((value) => !value)}>•••</button>
+        {moreMenu && (
+          <div className="header-more-menu">
+            <button onClick={() => setMoreMenu(false)}>Duplicate board</button>
+            <button onClick={() => setMoreMenu(false)}>Board settings</button>
+            <button onClick={() => setMoreMenu(false)}>Export tasks</button>
+          </div>
+        )}
       </div>
       <div className="task-toolbar">
         <label className="search-box">

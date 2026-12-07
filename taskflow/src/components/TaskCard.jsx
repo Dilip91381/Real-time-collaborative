@@ -10,7 +10,7 @@ function dueLabel(date) {
   return new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric' }).format(new Date(`${date}T12:00:00`))
 }
 
-export default function TaskCard({ task, onMove, onDelete }) {
+export default function TaskCard({ task, onMove, onDelete, onAction }) {
   return (
     <article className="task-card">
       <div className="task-card-top">
@@ -31,9 +31,9 @@ export default function TaskCard({ task, onMove, onDelete }) {
       <div className="task-meta">
         <span className="task-due">{dueLabel(task.dueDate)}</span>
         <span className="task-card-actions">
-          <button title="Comments" aria-label={`Comments for ${task.title}`}>▤</button>
-          <button title="Attachments" aria-label={`Attachments for ${task.title}`}>♧</button>
-          <button title="Due date" aria-label={`Due date for ${task.title}`}>▢</button>
+          <button title="Comments" aria-label={`Comments for ${task.title}`} onClick={() => onAction?.('Comments opened', task)}>▤</button>
+          <button title="Attachments" aria-label={`Attachments for ${task.title}`} onClick={() => onAction?.('Attachments opened', task)}>♧</button>
+          <button title="Due date" aria-label={`Due date for ${task.title}`} onClick={() => onAction?.(`Due ${dueLabel(task.dueDate)}`, task)}>▢</button>
           <span className="avatar" style={{ backgroundColor: task.assigneeColor }}>{task.assignee}</span>
         </span>
       </div>

@@ -5,7 +5,6 @@ const activities = [
   { initials: 'DK', name: 'Daniel Kim', action: 'updated description of', item: 'User onboarding flow', time: '17:50', color: '#79c9ba' },
   { initials: 'SY', name: 'System', action: 'deadline for', item: 'Backend migration tomorrow', time: '14:30', color: '#777d8a' },
   { initials: 'AV', name: 'Anna Volkova', action: 'mentioned you in a comment on', item: 'Marketing strategy', time: '12:45', color: '#cba9e8' },
-  { initials: 'TT', name: 'Time Tracking', action: 'logged 2h 20m today on', item: 'Mobile app development', time: '11:00', color: '#7798e6' },
 ]
 
 function formatTime(seconds) {
@@ -18,6 +17,9 @@ function formatTime(seconds) {
 export default function ActivityPanel() {
   const [seconds, setSeconds] = useState(0)
   const [running, setRunning] = useState(false)
+  const [noteOpen, setNoteOpen] = useState(false)
+  const [note, setNote] = useState('')
+  const [inboxFilter, setInboxFilter] = useState('Today')
 
   useEffect(() => {
     if (!running) return undefined
@@ -28,42 +30,53 @@ export default function ActivityPanel() {
   return (
     <aside className="activity-panel">
       <div className="activity-heading">
-        <h2>My Activity</h2>
-        <button className="notification-button" aria-label="Notifications">♧<span /></button>
+        <h2>Today notes</h2>
+        <button className="notification-button" aria-label={noteOpen ? 'Close notes' : 'Add note'} onClick={() => setNoteOpen((value) => !value)}>+</button>
       </div>
 
-      <section className="working-time">
+      {noteOpen ? (
+        <section className="today-note-editor">
+          <textarea value={note} onChange={(event) => setNote(event.target.value)} placeholder="Write a note..." autoFocus />
+        </section>
+      ) : (
+        <section className="today-note">
+          <p>{note || 'Just finished planning the product roadmap for this month.'}</p>
+          <div>
+            <span>Created in 2025</span>
+            <button aria-label="Add note" onClick={() => setNoteOpen(true)}>+ Add note</button>
+          </div>
+        </section>
+      )}
+
+      <section className="files-panel">
         <div className="panel-section-heading">
-          <h3>Working Time</h3>
-          <button aria-label="Choose date">▢</button>
+          <h3>My files</h3>
+          <button aria-label="More file options">•••</button>
         </div>
-        <div className="time-legend">
-          <span><i className="level-1" />0h</span>
-          <span><i className="level-2" />2h</span>
-          <span><i className="level-3" />4h</span>
-          <span><i className="level-4" />8h</span>
+        <div className="file-drop">
+          <div className="file-preview"><span>☁</span></div>
+          <strong>You haven&apos;t added a file yet</strong>
+          <button onClick={() => document.querySelector('.file-upload')?.click()}>Add file</button>
+          <input className="file-upload" type="file" hidden onChange={(event) => event.target.files?.[0] && setNote(`Added ${event.target.files[0].name}`)} />
         </div>
-        <div className="time-grid" aria-label="Weekly working time chart">
-          {Array.from({ length: 49 }, (_, index) => {
-            const level = [1, 2, 4, 3, 2, 4, 1, 3, 2, 4, 2, 3, 1, 2, 4, 3, 4, 2, 1, 3, 2, 4, 3, 2, 4, 1, 2, 3, 4, 2, 1, 3, 2, 4, 3, 2, 4, 1, 3, 2, 4, 2, 3, 1, 2, 4, 3, 2, 4][index]
-            return <span className={`time-cell level-${level}`} key={index} />
-          })}
-        </div>
-        <div className="week-labels">
-          {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((day) => <span key={day}>{day}</span>)}
+        <div className="file-types">
+          <button onClick={() => setNote('PDF file added')}>▣<span>PDF file</span></button>
+          <button onClick={() => setNote('Figma file added')}>F<span>Figma file</span></button>
+          <button onClick={() => setNote('Image file added')}>◩<span>Image</span></button>
+          <button onClick={() => setNote('Media file added')}>＋<span>Add file</span></button>
         </div>
       </section>
 
       <section className="inbox">
         <div className="panel-section-heading">
-          <h3>Inbox</h3>
-          <button className="inbox-filter">Today⌄</button>
+          <h3>Activity</h3>
+          <button className="inbox-filter" onClick={() => setInboxFilter((value) => value === 'Today' ? 'Week' : 'Today')}>{inboxFilter}⌄</button>
         </div>
         <div className="activity-list">
           {activities.map((activity) => (
             <article className="activity-item" key={`${activity.name}-${activity.time}`}>
               <span className="activity-avatar" style={{ backgroundColor: activity.color }}>{activity.initials}</span>
-              <p><strong>{activity.name}</strong> {activity.action} <a href="#task">{activity.item}</a></p>
+              <p><strong>{activity.name}</strong> {activity.action} <a href={`#${activity.item.replaceAll(' ', '-')}`}>{activity.item}</a></p>
               <time>{activity.time}</time>
             </article>
           ))}

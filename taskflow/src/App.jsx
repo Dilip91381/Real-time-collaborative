@@ -83,6 +83,13 @@ function App() {
   const [priority, setPriority] = useState('all')
   const [onlyMine, setOnlyMine] = useState(false)
   const [showCompleted, setShowCompleted] = useState(true)
+  const [toast, setToast] = useState('')
+
+  function notify(message) {
+    setToast(message)
+    window.clearTimeout(notify.timeout)
+    notify.timeout = window.setTimeout(() => setToast(''), 2200)
+  }
 
   const visibleTasks = useMemo(() => {
     const query = search.trim().toLowerCase()
@@ -114,6 +121,11 @@ function App() {
       },
     ])
     setModalOpen(false)
+    notify('Task created')
+  }
+
+  function handleTaskAction(action, task) {
+    notify(`${action}: ${task.title}`)
   }
 
   return (
@@ -134,7 +146,16 @@ function App() {
           onToggleCompleted={() => setShowCompleted((value) => !value)}
         />
         <section className="board-content">
-          {view === 'board' && <KanbanBoard tasks={visibleTasks} onMove={moveTask} onDelete={deleteTask} />}
+          {view === 'board' && (
+            <div className="board-intro">
+              <div>
+                <h1>Make Things Simple!</h1>
+                <p>Management has come a long way. We can help you manage your big tasks.</p>
+              </div>
+              <button className="new-task-ghost" onClick={() => setModalOpen(true)}>+ New task</button>
+            </div>
+          )}
+          {view === 'board' && <KanbanBoard tasks={visibleTasks} onMove={moveTask} onDelete={deleteTask} onAction={handleTaskAction} />}
           {view === 'list' && <TaskList tasks={visibleTasks} onMove={moveTask} onDelete={deleteTask} />}
           {view === 'calendar' && <CalendarView tasks={visibleTasks} />}
           {visibleTasks.length === 0 && <p className="empty-state board-empty">No tasks match your filters.</p>}
@@ -142,6 +163,7 @@ function App() {
       </main>
       <ActivityPanel />
       <AddTaskModal open={modalOpen} onClose={() => setModalOpen(false)} onAdd={addTask} />
+      {toast && <div className="toast" role="status">{toast}</div>}
     </div>
   )
 }
