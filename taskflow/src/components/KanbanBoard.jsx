@@ -18,7 +18,7 @@ export default function KanbanBoard({ tasks, onMove, onDelete, onAction }) {
             key={column.id}
             onDragOver={(event) => event.preventDefault()}
             onDrop={(event) => {
-              const taskId = Number(event.dataTransfer.getData('text/plain'))
+              const taskId = event.dataTransfer.getData('text/plain')
               if (taskId) onMove(taskId, column.id)
             }}
           >

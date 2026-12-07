@@ -3,6 +3,7 @@ import { useState } from 'react'
 const defaultDueDate = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10)
 
 export default function AddTaskModal({ open, onClose, onAdd }) {
+  const [submitting, setSubmitting] = useState(false)
   const [form, setForm] = useState({
     title: '',
     description: '',
@@ -18,18 +19,25 @@ export default function AddTaskModal({ open, onClose, onAdd }) {
     setForm((current) => ({ ...current, [field]: value }))
   }
 
-  function submit(event) {
+  async function submit(event) {
     event.preventDefault()
     if (!form.title.trim()) return
-    onAdd(form)
-    setForm({
-      title: '',
-      description: '',
-      status: 'todo',
-      priority: 'medium',
-      category: 'Design',
-      dueDate: defaultDueDate,
-    })
+    setSubmitting(true)
+    try {
+      const created = await onAdd(form)
+      if (created) {
+        setForm({
+          title: '',
+          description: '',
+          status: 'todo',
+          priority: 'medium',
+          category: 'Design',
+          dueDate: defaultDueDate,
+        })
+      }
+    } finally {
+      setSubmitting(false)
+    }
   }
 
   return (
@@ -84,7 +92,7 @@ export default function AddTaskModal({ open, onClose, onAdd }) {
           </div>
           <div className="modal-actions">
             <button type="button" className="cancel-button" onClick={onClose}>Cancel</button>
-            <button type="submit" className="add-task-button">Create Task</button>
+            <button type="submit" className="add-task-button" disabled={submitting}>{submitting ? 'Saving...' : 'Create Task'}</button>
           </div>
         </form>
       </div>

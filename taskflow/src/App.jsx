@@ -1,10 +1,10 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import Sidebar from './components/Sidebar'
 import Header from './components/Header'
 import KanbanBoard from './components/KanbanBoard'
 import AddTaskModal from './components/AddTaskModal'
 import ActivityPanel from './components/ActivityPanel'
-import { initialTasks } from './data/tasks'
+import { createTask, deleteTask as removeTask, getTasks, updateTask } from './api/tasks'
 import './App.css'
 
 const statusNames = {
@@ -75,7 +75,9 @@ function CalendarView({ tasks }) {
 }
 
 function App() {
-  const [tasks, setTasks] = useState(initialTasks)
+  const [tasks, setTasks] = useState([])
+  const [isLoading, setIsLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
   const [search, setSearch] = useState('')
   const [activeNav, setActiveNav] = useState('Overview')
   const [modalOpen, setModalOpen] = useState(false)
@@ -84,6 +86,25 @@ function App() {
   const [onlyMine, setOnlyMine] = useState(false)
   const [showCompleted, setShowCompleted] = useState(true)
   const [toast, setToast] = useState('')
+
+  useEffect(() => {
+    let active = true
+
+    getTasks()
+      .then((loadedTasks) => {
+        if (active) setTasks(loadedTasks)
+      })
+      .catch((error) => {
+        if (active) setLoadError(error.message)
+      })
+      .finally(() => {
+        if (active) setIsLoading(false)
+      })
+
+    return () => {
+      active = false
+    }
+  }, [])
 
   function notify(message) {
     setToast(message)
@@ -102,26 +123,40 @@ function App() {
     })
   }, [tasks, search, priority, onlyMine, showCompleted])
 
-  function moveTask(id, status) {
-    setTasks((current) => current.map((task) => (task.id === id ? { ...task, status } : task)))
+  async function moveTask(id, status) {
+    try {
+      const updatedTask = await updateTask(id, { status })
+      setTasks((current) => current.map((task) => (task.id === updatedTask.id ? updatedTask : task)))
+    } catch (error) {
+      notify(`Could not update task: ${error.message}`)
+    }
   }
 
-  function deleteTask(id) {
-    setTasks((current) => current.filter((task) => task.id !== id))
+  async function deleteTask(id) {
+    try {
+      await removeTask(id)
+      setTasks((current) => current.filter((task) => task.id !== id))
+      notify('Task deleted')
+    } catch (error) {
+      notify(`Could not delete task: ${error.message}`)
+    }
   }
 
-  function addTask(form) {
-    setTasks((current) => [
-      ...current,
-      {
+  async function addTask(form) {
+    try {
+      const createdTask = await createTask({
         ...form,
-        id: Date.now(),
         assignee: 'JD',
         assigneeColor: '#e5c779',
-      },
-    ])
-    setModalOpen(false)
-    notify('Task created')
+      })
+      setTasks((current) => [...current, createdTask])
+      setModalOpen(false)
+      notify('Task created')
+      return true
+    } catch (error) {
+      notify(`Could not create task: ${error.message}`)
+      return false
+    }
   }
 
   function handleTaskAction(action, task) {
@@ -155,10 +190,16 @@ function App() {
               <button className="new-task-ghost" onClick={() => setModalOpen(true)}>+ New task</button>
             </div>
           )}
-          {view === 'board' && <KanbanBoard tasks={visibleTasks} onMove={moveTask} onDelete={deleteTask} onAction={handleTaskAction} />}
-          {view === 'list' && <TaskList tasks={visibleTasks} onMove={moveTask} onDelete={deleteTask} />}
-          {view === 'calendar' && <CalendarView tasks={visibleTasks} />}
-          {visibleTasks.length === 0 && <p className="empty-state board-empty">No tasks match your filters.</p>}
+          {isLoading && <p className="empty-state board-empty">Loading tasks...</p>}
+          {!isLoading && loadError && <p className="empty-state board-empty" role="alert">Could not load tasks: {loadError}</p>}
+          {!isLoading && !loadError && (
+            <>
+              {view === 'board' && <KanbanBoard tasks={visibleTasks} onMove={moveTask} onDelete={deleteTask} onAction={handleTaskAction} />}
+              {view === 'list' && <TaskList tasks={visibleTasks} onMove={moveTask} onDelete={deleteTask} />}
+              {view === 'calendar' && <CalendarView tasks={visibleTasks} />}
+              {visibleTasks.length === 0 && view !== 'list' && <p className="empty-state board-empty">No tasks match your filters.</p>}
+            </>
+          )}
         </section>
       </main>
       <ActivityPanel />
