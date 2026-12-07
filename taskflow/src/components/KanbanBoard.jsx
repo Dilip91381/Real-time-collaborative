@@ -7,13 +7,21 @@ const columns = [
   { id: 'done', title: 'Done', tone: 'green' },
 ]
 
-export default function KanbanBoard({ tasks, onMove }) {
+export default function KanbanBoard({ tasks, onMove, onDelete }) {
   return (
     <section className="kanban" aria-label="Task board">
       {columns.map((column) => {
         const columnTasks = tasks.filter((task) => task.status === column.id)
         return (
-          <div className="kanban-column" key={column.id}>
+          <div
+            className="kanban-column"
+            key={column.id}
+            onDragOver={(event) => event.preventDefault()}
+            onDrop={(event) => {
+              const taskId = Number(event.dataTransfer.getData('text/plain'))
+              if (taskId) onMove(taskId, column.id)
+            }}
+          >
             <div className="column-header">
               <div>
                 <span className={`column-dot ${column.tone}`} />
@@ -24,7 +32,13 @@ export default function KanbanBoard({ tasks, onMove }) {
             </div>
             <div className="column-cards">
               {columnTasks.map((task) => (
-                <TaskCard key={task.id} task={task} onMove={onMove} />
+                <div
+                  key={task.id}
+                  draggable
+                  onDragStart={(event) => event.dataTransfer.setData('text/plain', String(task.id))}
+                >
+                  <TaskCard task={task} onMove={onMove} onDelete={onDelete} />
+                </div>
               ))}
             </div>
           </div>

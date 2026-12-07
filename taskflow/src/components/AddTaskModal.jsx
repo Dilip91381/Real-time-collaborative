@@ -1,11 +1,15 @@
 import { useState } from 'react'
 
+const defaultDueDate = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10)
+
 export default function AddTaskModal({ open, onClose, onAdd }) {
   const [form, setForm] = useState({
     title: '',
     description: '',
     status: 'todo',
     priority: 'medium',
+    category: 'Design',
+    dueDate: defaultDueDate,
   })
 
   if (!open) return null
@@ -18,7 +22,14 @@ export default function AddTaskModal({ open, onClose, onAdd }) {
     event.preventDefault()
     if (!form.title.trim()) return
     onAdd(form)
-    setForm({ title: '', description: '', status: 'todo', priority: 'medium' })
+    setForm({
+      title: '',
+      description: '',
+      status: 'todo',
+      priority: 'medium',
+      category: 'Design',
+      dueDate: defaultDueDate,
+    })
   }
 
   return (
@@ -37,6 +48,21 @@ export default function AddTaskModal({ open, onClose, onAdd }) {
             Description
             <textarea value={form.description} onChange={(event) => update('description', event.target.value)} placeholder="Describe the task" />
           </label>
+          <div className="form-row">
+            <label>
+              Category
+              <select value={form.category} onChange={(event) => update('category', event.target.value)}>
+                <option>Design</option>
+                <option>Development</option>
+                <option>Marketing</option>
+                <option>Improvement</option>
+              </select>
+            </label>
+            <label>
+              Due date
+              <input type="date" value={form.dueDate} onChange={(event) => update('dueDate', event.target.value)} />
+            </label>
+          </div>
           <div className="form-row">
             <label>
               Status

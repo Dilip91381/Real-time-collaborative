@@ -1,30 +1,106 @@
 import { useMemo, useState } from 'react'
 import Sidebar from './components/Sidebar'
 import Header from './components/Header'
-import StatCard from './components/StatCard'
 import KanbanBoard from './components/KanbanBoard'
 import AddTaskModal from './components/AddTaskModal'
+import ActivityPanel from './components/ActivityPanel'
 import { initialTasks } from './data/tasks'
 import './App.css'
+
+const statusNames = {
+  todo: 'To Do',
+  progress: 'In Progress',
+  review: 'Review',
+  done: 'Complete',
+}
+
+function formatDueDate(date) {
+  if (!date) return 'No due date'
+  return new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric' }).format(new Date(`${date}T12:00:00`))
+}
+
+function TaskList({ tasks, onMove, onDelete }) {
+  return (
+    <div className="task-list">
+      <div className="task-list-heading">
+        <span>Task name</span><span>Category</span><span>Due date</span><span>Status</span><span>Priority</span><span />
+      </div>
+      {tasks.map((task) => (
+        <div className="task-list-row" key={task.id}>
+          <strong>{task.title}</strong>
+          <span className={`task-category ${task.category?.toLowerCase() || 'design'}`}>{task.category}</span>
+          <span>{formatDueDate(task.dueDate)}</span>
+          <select aria-label={`Status for ${task.title}`} value={task.status} onChange={(event) => onMove(task.id, event.target.value)}>
+            {Object.entries(statusNames).map(([status, name]) => <option value={status} key={status}>{name}</option>)}
+          </select>
+          <span className={`priority-text ${task.priority}`}>{task.priority}</span>
+          <button className="list-delete" onClick={() => onDelete(task.id)} aria-label={`Delete ${task.title}`}>×</button>
+        </div>
+      ))}
+      {tasks.length === 0 && <p className="empty-state">No tasks match your filters.</p>}
+    </div>
+  )
+}
+
+function CalendarView({ tasks }) {
+  const days = useMemo(() => {
+    const firstDay = new Date()
+    firstDay.setHours(0, 0, 0, 0)
+    return Array.from({ length: 14 }, (_, index) => {
+      const date = new Date(firstDay)
+      date.setDate(firstDay.getDate() + index)
+      const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+      return { key, date }
+    })
+  }, [])
+
+  return (
+    <div className="calendar-view">
+      {days.map(({ key, date }) => (
+        <section className="calendar-day" key={key}>
+          <div className="calendar-day-heading">
+            <span>{new Intl.DateTimeFormat('en', { weekday: 'short' }).format(date)}</span>
+            <strong>{date.getDate()}</strong>
+          </div>
+          {tasks.filter((task) => task.dueDate === key).map((task) => (
+            <article className={`calendar-task ${task.status}`} key={task.id}>
+              <span>{task.title}</span>
+              <small>{statusNames[task.status]}</small>
+            </article>
+          ))}
+        </section>
+      ))}
+    </div>
+  )
+}
 
 function App() {
   const [tasks, setTasks] = useState(initialTasks)
   const [search, setSearch] = useState('')
   const [activeNav, setActiveNav] = useState('Overview')
   const [modalOpen, setModalOpen] = useState(false)
+  const [view, setView] = useState('board')
+  const [priority, setPriority] = useState('all')
+  const [onlyMine, setOnlyMine] = useState(false)
+  const [showCompleted, setShowCompleted] = useState(true)
 
   const visibleTasks = useMemo(() => {
     const query = search.trim().toLowerCase()
-    if (!query) return tasks
-    return tasks.filter((task) =>
-      `${task.title} ${task.description} ${task.priority}`.toLowerCase().includes(query),
-    )
-  }, [tasks, search])
+    return tasks.filter((task) => {
+      const matchesSearch = !query || `${task.title} ${task.description} ${task.category}`.toLowerCase().includes(query)
+      const matchesPriority = priority === 'all' || task.priority === priority
+      const matchesAssignee = !onlyMine || task.assignee === 'JD'
+      const matchesStatus = showCompleted || task.status !== 'done'
+      return matchesSearch && matchesPriority && matchesAssignee && matchesStatus
+    })
+  }, [tasks, search, priority, onlyMine, showCompleted])
 
   function moveTask(id, status) {
-    setTasks((current) =>
-      current.map((task) => (task.id === id ? { ...task, status } : task)),
-    )
+    setTasks((current) => current.map((task) => (task.id === id ? { ...task, status } : task)))
+  }
+
+  function deleteTask(id) {
+    setTasks((current) => current.filter((task) => task.id !== id))
   }
 
   function addTask(form) {
@@ -33,40 +109,38 @@ function App() {
       {
         ...form,
         id: Date.now(),
-        dueDate: 'Sep 28',
         assignee: 'JD',
-        assigneeColor: '#6c63ff',
+        assigneeColor: '#e5c779',
       },
     ])
     setModalOpen(false)
-  }
-
-  const completed = tasks.filter((task) => task.status === 'done').length
-  const inProgress = tasks.filter((task) => task.status === 'progress').length
-  const dueSoon = tasks.filter((task) => task.status !== 'done' && task.priority === 'high').length
-
-  const statIcon = {
-    tasks: <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3" /><path d="M8 9h8M8 13h5M16 16l2 2 3-4" /></svg>,
-    progress: <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg>,
-    complete: <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><path d="m8 12 3 3 5-6" /></svg>,
-    due: <svg viewBox="0 0 24 24"><path d="M12 3 2.5 20h19Z" /><path d="M12 9v5M12 17v.1" /></svg>,
   }
 
   return (
     <div className="app-shell">
       <Sidebar activeNav={activeNav} onNavChange={setActiveNav} />
       <main className="main-content">
-        <Header search={search} onSearchChange={setSearch} onAddTask={() => setModalOpen(true)} />
-        <section className="dashboard">
-          <div className="stats-grid">
-            <StatCard label="Total Tasks" value={tasks.length} change="+12%" tone="purple" icon={statIcon.tasks} />
-            <StatCard label="In Progress" value={inProgress} change="+8%" tone="blue" icon={statIcon.progress} />
-            <StatCard label="Completed" value={completed} change="+18%" tone="green" icon={statIcon.complete} />
-            <StatCard label="Due Soon" value={dueSoon} tone="yellow" icon={statIcon.due} />
-          </div>
-          <KanbanBoard tasks={visibleTasks} onMove={moveTask} />
+        <Header
+          search={search}
+          onSearchChange={setSearch}
+          onAddTask={() => setModalOpen(true)}
+          view={view}
+          onViewChange={setView}
+          priority={priority}
+          onPriorityChange={setPriority}
+          onlyMine={onlyMine}
+          onToggleMine={() => setOnlyMine((value) => !value)}
+          showCompleted={showCompleted}
+          onToggleCompleted={() => setShowCompleted((value) => !value)}
+        />
+        <section className="board-content">
+          {view === 'board' && <KanbanBoard tasks={visibleTasks} onMove={moveTask} onDelete={deleteTask} />}
+          {view === 'list' && <TaskList tasks={visibleTasks} onMove={moveTask} onDelete={deleteTask} />}
+          {view === 'calendar' && <CalendarView tasks={visibleTasks} />}
+          {visibleTasks.length === 0 && <p className="empty-state board-empty">No tasks match your filters.</p>}
         </section>
       </main>
+      <ActivityPanel />
       <AddTaskModal open={modalOpen} onClose={() => setModalOpen(false)} onAdd={addTask} />
     </div>
   )

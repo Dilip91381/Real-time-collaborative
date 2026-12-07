@@ -1,31 +1,41 @@
-export default function TaskCard({ task, onMove }) {
-  const statuses = ['todo', 'progress', 'review', 'done']
-  const statusIndex = statuses.indexOf(task.status)
+const statusNames = {
+  todo: 'To Do',
+  progress: 'In Progress',
+  review: 'Review',
+  done: 'Complete',
+}
 
+function dueLabel(date) {
+  if (!date) return 'No due date'
+  return new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric' }).format(new Date(`${date}T12:00:00`))
+}
+
+export default function TaskCard({ task, onMove, onDelete }) {
   return (
     <article className="task-card">
       <div className="task-card-top">
-        <span className={`priority ${task.priority}`}>{task.priority}</span>
-        <button className="task-menu" aria-label={`Move ${task.title}`}>•••</button>
+        <span className={`task-category ${task.category?.toLowerCase() || 'design'}`}>{task.category || 'General'}</span>
+        <details className="task-menu">
+          <summary aria-label={`Task actions for ${task.title}`}>•••</summary>
+          <div className="task-menu-popover">
+            <span>Move to</span>
+            {Object.entries(statusNames).map(([status, name]) => (
+              <button key={status} onClick={() => onMove(task.id, status)}>{name}</button>
+            ))}
+            <button className="delete-task" onClick={() => onDelete(task.id)}>Delete task</button>
+          </div>
+        </details>
       </div>
       <h3>{task.title}</h3>
       <p>{task.description}</p>
       <div className="task-meta">
-        <span className="due-date">
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <rect x="3" y="5" width="18" height="16" rx="2" />
-            <path d="M16 3v4M8 3v4M3 10h18" />
-          </svg>
-          {task.dueDate}
+        <span className="task-due">{dueLabel(task.dueDate)}</span>
+        <span className="task-card-actions">
+          <button title="Comments" aria-label={`Comments for ${task.title}`}>▤</button>
+          <button title="Attachments" aria-label={`Attachments for ${task.title}`}>♧</button>
+          <button title="Due date" aria-label={`Due date for ${task.title}`}>▢</button>
+          <span className="avatar" style={{ backgroundColor: task.assigneeColor }}>{task.assignee}</span>
         </span>
-        <button
-          className="avatar"
-          style={{ backgroundColor: task.assigneeColor }}
-          onClick={() => onMove(task.id, statuses[Math.min(statusIndex + 1, statuses.length - 1)])}
-          title="Move to next column"
-        >
-          {task.assignee}
-        </button>
       </div>
     </article>
   )
