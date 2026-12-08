@@ -1,4 +1,4 @@
-import { initialTasks } from '../../../src/data/tasks.js'
+import { initialTasks } from '../../frontend/src/data/tasks.js'
 import Task from '../models/Task.js'
 
 export async function seedTasksIfEmpty() {
