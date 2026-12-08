@@ -1,47 +1,71 @@
 # Taskflow
 
-Taskflow is a Vite + React dashboard with a separate Express API backend. The application is split into `frontend/` and `backend/`.
+Taskflow is a real-time, multi-workspace task board built with React, Express, Socket.IO, and MongoDB. Boards are tenant-scoped and every API and board socket subscription checks workspace membership.
 
-## Frontend
+## Run locally
 
-From `frontend/`:
+Requirements: Node.js 20.19+ and MongoDB 7+.
 
-```sh
-npm install
-npm run dev
-```
-
-## Backend setup
-
-The backend is in `backend/`. Its MongoDB URI is required to start the API.
-
-1. Install backend packages:
+1. Copy `backend/.env.example` to `backend/.env`. Set `MONGODB_URI` and replace `JWT_SECRET` with a long, random secret.
+2. In one terminal:
 
    ```sh
    cd backend
    npm install
-   ```
-
-2. Copy `.env.example` to `.env` and set `MONGODB_URI` to your MongoDB connection string. The example uses a local MongoDB database at `mongodb://127.0.0.1:27017/taskflow`.
-3. Start the API from `backend/`:
-
-   ```sh
    npm run dev
    ```
 
-The API listens on port `5000` by default. The Vite development server proxies `/api` requests to it. `GET /api/health` returns the API and MongoDB connection status; it returns HTTP 503 until MongoDB is connected. The first backend start inserts the sample tasks from `frontend/src/data/tasks.js` only when the MongoDB task collection is empty.
+3. In a second terminal:
 
-Task endpoints:
+   ```sh
+   cd frontend
+   npm install
+   npm run dev
+   ```
 
-- `GET /api/tasks` lists tasks.
-- `POST /api/tasks` creates a task.
-- `PATCH /api/tasks/:id` updates task fields.
-- `DELETE /api/tasks/:id` deletes a task.
+Open the Vite URL (normally `http://localhost:5173`), create an account, and a private workspace and starter board are created for you. Set `CLIENT_ORIGIN` if the UI is hosted on another origin. Set frontend `VITE_API_URL` to the API origin when frontend and backend are deployed separately. MongoDB data persists across server restarts.
 
-## Project layout
+## Implemented
 
-- `frontend/` contains the React app, Vite configuration, and frontend package scripts.
-- `backend/` contains the Express app, API routes, database configuration, models, and backend package scripts.
-- `backend/.env.example` documents the required environment variables; copy it to the ignored `backend/.env` for local settings.
+- Email/password sign-up and sign-in; passwords are stored as bcrypt hashes and API sessions use signed JWTs.
+- Workspace creation, expiring email-bound or link invitations, member listing, role changes, and removal. Removing a member disconnects their sockets immediately.
+- Owner, Admin, Member, and Viewer authorization for workspace and board operations.
+- Multiple boards, editable/reorderable lists, card create/edit/archive/restore, comments, labels, assignees, due dates, priorities, and checklists.
+- Socket.IO board updates, presence, card editing indicators, and server-side authorization for socket joins.
+- MongoDB optimistic concurrency on a board document. Concurrent updates are retried against the latest revision; card edits based on stale card revisions receive a conflict response rather than silently replacing another edit. Reorder operations are serialized and assigned unique positions.
+- Local offline operation queue in browser storage. Queued operations replay in order after reconnect; failed conflicts are shown to the user and the canonical board is reloaded.
+- Board activity feed and undo for the user's most recent card action when another user has not changed that card.
+- Card text, assignee, priority, and due-date filtering; in-app toasts for assignment, @mention, and due-within-24-hour notifications.
+- Responsive board layout and explicit loading, connection, and error states.
 
-The frontend API client is in `frontend/src/api/tasks.js`. The sample task records are in `frontend/src/data/tasks.js`; their fields are persisted in MongoDB, and database IDs are returned as `id` values to the frontend.
+## Automated tests
+
+The backend tests use `mongodb-memory-server` and need network access the first time to download a MongoDB test binary.
+
+```sh
+cd backend
+npm test
+```
+
+Tests cover all four workspace roles and cross-workspace isolation, conflicting simultaneous edits to the same card, concurrent moves into the same list, a persisted offline queue replayed after reconnect, and undo.
+
+Run the 50-user load test:
+
+```sh
+cd backend
+npm run load-test
+```
+
+It creates 50 distinct users, invites them to one workspace, concurrently creates and moves cards, then fetches the final board as every user and checks that all board snapshots and card positions match.
+
+## Load-test result
+
+Most recent local run: **PASS** — 50 distinct users made concurrent card changes; all 50 final snapshots matched and card positions were unique. Elapsed time: approximately 34 seconds on the local in-memory MongoDB instance. This is a functional convergence check, not a production-capacity benchmark.
+
+## Deployment and demo accounts
+
+This repository is not deployed and does not contain public demo credentials. Public hosting and role-specific demo accounts require deployment/database configuration and credentials from the project owner. Do not expose a production `JWT_SECRET` or database URI in the frontend.
+
+## AI disclosure
+
+Copilot SDK in VS Code was used to inspect and implement the application, create focused tests and a 50-user load script, and run build/lint/test validation. The project does not use a hosted real-time collaboration or sync product; board synchronization is implemented in this codebase.

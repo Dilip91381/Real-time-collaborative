@@ -2,7 +2,9 @@ import process from 'node:process'
 import cors from 'cors'
 import express from 'express'
 import mongoose from 'mongoose'
-import taskRoutes from './routes/tasks.js'
+import authRoutes from './routes/auth.js'
+import boardRoutes from './routes/boards.js'
+import workspaceRoutes from './routes/workspaces.js'
 
 const app = express()
 
@@ -10,6 +12,7 @@ app.use(cors({
   origin: process.env.CLIENT_ORIGIN || 'http://localhost:5173',
 }))
 app.use(express.json())
+app.set('io', { to: () => ({ emit: () => {} }), in: () => ({ disconnectSockets: () => {} }) })
 
 app.get('/api/health', (_request, response) => {
   const databaseConnected = mongoose.connection.readyState === 1
@@ -20,7 +23,9 @@ app.get('/api/health', (_request, response) => {
   })
 })
 
-app.use('/api/tasks', taskRoutes)
+app.use('/api/auth', authRoutes)
+app.use('/api/workspaces', workspaceRoutes)
+app.use('/api/boards', boardRoutes)
 
 app.use((error, _request, response, next) => {
   if (response.headersSent) {
