@@ -31,7 +31,7 @@ Open the Vite URL (normally `http://localhost:5173`), create an account, and a p
 - Workspace creation, expiring email-bound or link invitations, member listing, role changes, and removal. Removing a member disconnects their sockets immediately.
 - Owner, Admin, Member, and Viewer authorization for workspace and board operations.
 - Multiple boards, editable/reorderable lists, card create/edit/archive/restore, comments, labels, assignees, due dates, priorities, and checklists.
-- Socket.IO board updates, presence, card editing indicators, and server-side authorization for socket joins.
+- Socket.IO board updates, presence, card-editing indicators, and persistent workspace chat with member-only history and live message delivery.
 - MongoDB optimistic concurrency on a board document. Concurrent updates are retried against the latest revision; card edits based on stale card revisions receive a conflict response rather than silently replacing another edit. Reorder operations are serialized and assigned unique positions.
 - Local offline operation queue in browser storage. Queued operations replay in order after reconnect; failed conflicts are shown to the user and the canonical board is reloaded.
 - Board activity feed and undo for the user's most recent card action when another user has not changed that card.

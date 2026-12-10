@@ -35,6 +35,27 @@ async function startServer() {
   io.on('connection', (socket) => {
     socket.join(`user:${socket.data.user.id}`)
     socket.data.editingCards = new Set()
+    socket.on('workspace:join', async (workspaceId) => {
+      if (typeof workspaceId !== 'string') {
+        socket.emit('workspace:error', { error: 'Invalid workspace.' })
+        return
+      }
+      try {
+        const { role } = await getMembership(workspaceId, socket.data.user.id)
+        if (!role) {
+          socket.emit('workspace:error', { error: 'Workspace not found.' })
+          return
+        }
+        socket.join(`workspace:${workspaceId}`)
+        socket.emit('workspace:joined', { workspaceId })
+      } catch (error) {
+        console.error('Failed to authorize workspace chat:', error)
+        socket.emit('workspace:error', { error: 'Unable to join workspace chat.' })
+      }
+    })
+    socket.on('workspace:leave', (workspaceId) => {
+      if (typeof workspaceId === 'string') socket.leave(`workspace:${workspaceId}`)
+    })
     socket.on('board:join', async (boardId) => {
       if (typeof boardId !== 'string') return
       const board = await Board.findById(boardId).select('workspaceId archived')

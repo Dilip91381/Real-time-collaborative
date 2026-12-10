@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { io } from 'socket.io-client'
 import { addComment, archiveBoard, createBoard, createInvite, createList, createWorkspace, getBoard, getBoards, getWorkspaceMembers, removeWorkspaceMember, renameBoard, restoreBoard, undoBoardAction, updateList, updateMemberRole } from './api/boards'
+import { getWorkspaceMessages, sendWorkspaceMessage } from './api/chat'
 import { getToken, jsonRequest, request, setToken } from './api/client'
 import { applyOfflineOperation, enqueueOfflineOperation, readOfflineQueue, replayOfflineQueue, writeOfflineQueue } from './api/offline'
 import './App.css'
@@ -12,6 +13,14 @@ const columns = [
   { id: 'review', title: 'In review' },
   { id: 'done', title: 'Done' },
 ]
+
+function mergeChatMessages(current, incoming) {
+  const messages = new Map(current.map((message) => [message.id, message]))
+  for (const message of incoming) messages.set(message.id, message)
+  return [...messages.values()]
+    .sort((first, second) => new Date(first.createdAt) - new Date(second.createdAt))
+    .slice(-50)
+}
 
 function AuthScreen({ onAuthenticated }) {
   const [mode, setMode] = useState('login')
@@ -317,6 +326,73 @@ function WorkspaceRail({ board, status, presence }) {
   )
 }
 
+function WorkspaceChatPanel({ open, workspace, user, messages, status, onClose, onSend }) {
+  const [draft, setDraft] = useState('')
+  const [sending, setSending] = useState(false)
+  const [error, setError] = useState('')
+  const bottomRef = useRef(null)
+
+  useEffect(() => {
+    if (open) bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
+  }, [messages, open])
+
+  if (!open || !workspace) return null
+
+  async function submit(event) {
+    event.preventDefault()
+    if (!draft.trim() || sending) return
+    setSending(true)
+    setError('')
+    try {
+      await onSend(draft)
+      setDraft('')
+    } catch (sendError) {
+      setError(sendError.message)
+    } finally {
+      setSending(false)
+    }
+  }
+
+  return (
+    <aside className="chat-drawer" aria-label={`${workspace.name} chat`}>
+      <header className="chat-drawer-header">
+        <div className="chat-room-avatar">✦</div>
+        <div><h2>{workspace.name}</h2><p><span className={`chat-status-dot ${status}`} />Workspace chat</p></div>
+        <button className="chat-close" onClick={onClose} aria-label="Close chat">×</button>
+      </header>
+      <div className="chat-messages" role="log" aria-live="polite" aria-label="Chat messages">
+        {messages.length === 0 && <p className="chat-empty">This is the start of your team conversation. Say hello!</p>}
+        {messages.map((message) => {
+          const ownMessage = message.userId === user.id
+          return (
+            <article className={`chat-message${ownMessage ? ' own' : ''}`} key={message.id}>
+              {!ownMessage && <span className="chat-message-avatar">{message.userName.split(' ').map((part) => part[0]).join('').slice(0, 2).toUpperCase()}</span>}
+              <div className="chat-message-content">
+                <div className="chat-message-meta"><strong>{ownMessage ? 'You' : message.userName}</strong><time>{new Intl.DateTimeFormat('en', { hour: 'numeric', minute: '2-digit' }).format(new Date(message.createdAt))}</time></div>
+                <p>{message.text}</p>
+              </div>
+            </article>
+          )
+        })}
+        <div ref={bottomRef} />
+      </div>
+      <form className="chat-compose" onSubmit={submit}>
+        {error && <p className="chat-error" role="alert">{error}</p>}
+        <textarea
+          aria-label="Write a message"
+          maxLength="1000"
+          rows="2"
+          value={draft}
+          onChange={(event) => setDraft(event.target.value)}
+          placeholder={`Message ${workspace.name}…`}
+          disabled={sending}
+        />
+        <div><span>{draft.length}/1000</span><button type="submit" disabled={!draft.trim() || sending}>{sending ? 'Sending…' : 'Send'} <span aria-hidden="true">↑</span></button></div>
+      </form>
+    </aside>
+  )
+}
+
 export default function App() {
   const [token, setTokenState] = useState(getToken)
   const [session, setSession] = useState(null)
@@ -329,6 +405,8 @@ export default function App() {
   const [status, setStatus] = useState(navigator.onLine ? 'reconnecting' : 'offline')
   const [presence, setPresence] = useState([])
   const [cardEditors, setCardEditors] = useState({})
+  const [chatState, setChatState] = useState({ workspaceId: '', messages: [] })
+  const [chatOpen, setChatOpen] = useState(false)
   const [dialog, setDialog] = useState(null)
   const [search, setSearch] = useState('')
   const [priority, setPriority] = useState('all')
@@ -389,6 +467,22 @@ export default function App() {
     return () => { active = false }
   }, [activeBoardId, token])
 
+  useEffect(() => {
+    if (!token || !activeWorkspaceId) return undefined
+    let active = true
+    getWorkspaceMessages(activeWorkspaceId).then((messages) => {
+      if (active) {
+        setChatState((current) => ({
+          workspaceId: activeWorkspaceId,
+          messages: mergeChatMessages(current.workspaceId === activeWorkspaceId ? current.messages : [], messages),
+        }))
+      }
+    }).catch((error) => {
+      if (active) notify(`Could not load workspace chat: ${error.message}`)
+    })
+    return () => { active = false }
+  }, [token, activeWorkspaceId, notify])
+
   const workspace = session?.workspaces?.find((item) => item.id === activeWorkspaceId)
   const canEdit = ['Owner', 'Admin', 'Member'].includes(workspace?.role)
 
@@ -436,13 +530,16 @@ export default function App() {
   }, [activeBoardId, notify])
 
   useEffect(() => {
-    if (!token || !activeBoardId) return undefined
+    if (!token || !activeWorkspaceId) return undefined
     const socketUrl = import.meta.env.VITE_API_URL || window.location.origin
     const socket = io(socketUrl, { auth: { token }, reconnection: true, reconnectionDelayMax: 4000 })
     socketRef.current = socket
     socket.on('connect', () => {
-      socket.emit('board:join', activeBoardId)
-      syncQueue()
+      socket.emit('workspace:join', activeWorkspaceId)
+      if (activeBoardId) {
+        socket.emit('board:join', activeBoardId)
+        syncQueue()
+      } else setStatus('online')
     })
     socket.on('disconnect', () => setStatus(navigator.onLine ? 'reconnecting' : 'offline'))
     socket.on('connect_error', (error) => {
@@ -450,6 +547,15 @@ export default function App() {
         setToken('')
         setTokenState('')
       } else setStatus(navigator.onLine ? 'reconnecting' : 'offline')
+    })
+    socket.on('workspace:error', ({ error }) => notify(error))
+    socket.on('chat:message', (message) => {
+      if (message.workspaceId === activeWorkspaceId) {
+        setChatState((current) => ({
+          workspaceId: activeWorkspaceId,
+          messages: mergeChatMessages(current.workspaceId === activeWorkspaceId ? current.messages : [], [message]),
+        }))
+      }
     })
     socket.on('board:update', (incoming) => {
       let pending
@@ -488,12 +594,21 @@ export default function App() {
       })
     })
     return () => {
-      socket.emit('board:leave', activeBoardId)
+      socket.emit('workspace:leave', activeWorkspaceId)
+      if (activeBoardId) socket.emit('board:leave', activeBoardId)
       socket.disconnect()
       socketRef.current = null
       setPresence([])
     }
-  }, [token, activeBoardId, queueKey, syncQueue, notify])
+  }, [token, activeWorkspaceId, activeBoardId, queueKey, syncQueue, notify])
+
+  async function handleSendWorkspaceMessage(text) {
+    const message = await sendWorkspaceMessage(activeWorkspaceId, text)
+    setChatState((current) => ({
+      workspaceId: activeWorkspaceId,
+      messages: mergeChatMessages(current.workspaceId === activeWorkspaceId ? current.messages : [], [message]),
+    }))
+  }
 
   useEffect(() => {
     const onOnline = () => syncQueue()
@@ -785,6 +900,9 @@ export default function App() {
           </select>
           <button className="sidebar-subtle" onClick={handleCreateWorkspace}>＋ New workspace</button>
         </div>
+        <button className={`board-nav-item chat-nav-item${chatOpen ? ' active' : ''}`} onClick={() => setChatOpen(true)}>
+          <span className="board-nav-icon">◉</span>Messages
+        </button>
         <div className="sidebar-boards">
           <div className="sidebar-section-heading"><span className="sidebar-caption">{showArchivedBoards ? 'ARCHIVED BOARDS' : 'YOUR BOARDS'}</span><button onClick={handleToggleArchivedBoards} aria-label={showArchivedBoards ? 'Show active boards' : 'Show archived boards'}>↻</button></div>
           {session.boards.filter((item) => item.workspaceId === activeWorkspaceId || !item.workspaceId && session.workspaces.length === 1).map((item) => showArchivedBoards
@@ -804,6 +922,7 @@ export default function App() {
           <div><div className="breadcrumb">{workspace?.name || 'Workspace'} <span>/</span> Board</div><h1>{board?.title || activeBoard?.title || 'Your board'}{canEdit && board && <button className="rename-board" onClick={handleRenameBoard} aria-label="Rename board">✎</button>}</h1></div>
           <div className="header-actions">
             <span className="role-pill">{workspace?.role}</span>
+            <button className="secondary-button chat-toggle" onClick={() => setChatOpen((value) => !value)} aria-expanded={chatOpen}>Messages</button>
             <button className="secondary-button header-secondary" onClick={() => setActivityOpen((value) => !value)}>{activityOpen ? 'Hide activity' : 'Activity'}</button>
             {canEdit && <button className="secondary-button header-secondary" onClick={handleUndo}>Undo</button>}
             {['Owner', 'Admin'].includes(workspace?.role) && board && <button className="secondary-button header-secondary" onClick={handleArchiveBoard}>Archive board</button>}
@@ -832,6 +951,15 @@ export default function App() {
         {board && <div className="board-summary">{boardCards.length} active {boardCards.length === 1 ? 'card' : 'cards'} <span>·</span> {presence.length} {presence.length === 1 ? 'person' : 'people'} viewing</div>}
       </main>
       <WorkspaceRail board={board} status={status} presence={presence} />
+      <WorkspaceChatPanel
+        open={chatOpen}
+        workspace={workspace}
+        user={session.user}
+        messages={chatState.workspaceId === activeWorkspaceId ? chatState.messages : []}
+        status={status}
+        onClose={() => setChatOpen(false)}
+        onSend={handleSendWorkspaceMessage}
+      />
       {dialog && <CardDialog
         key={dialog.card?.id || dialog.listId}
         card={dialog.card} canEdit={canEdit} editingUsers={cardEditors[dialog.card?.id] || []}

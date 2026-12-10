@@ -4,6 +4,7 @@ import express from 'express'
 import mongoose from 'mongoose'
 import authRoutes from './routes/auth.js'
 import boardRoutes from './routes/boards.js'
+import chatRoutes from './routes/chat.js'
 import workspaceRoutes from './routes/workspaces.js'
 
 const app = express()
@@ -24,6 +25,7 @@ app.get('/api/health', (_request, response) => {
 })
 
 app.use('/api/auth', authRoutes)
+app.use('/api/chat', chatRoutes)
 app.use('/api/workspaces', workspaceRoutes)
 app.use('/api/boards', boardRoutes)
 

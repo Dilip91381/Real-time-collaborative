@@ -9,6 +9,15 @@ import { enqueueOfflineOperation, readOfflineQueue, replayOfflineQueue, writeOff
 process.env.JWT_SECRET = 'test-secret-with-enough-entropy-for-suite'
 
 const api = supertest(app)
+const socketEvents = []
+app.set('io', {
+  to(room) {
+    return { emit: (event, payload) => socketEvents.push({ room, event, payload }) }
+  },
+  in() {
+    return { disconnectSockets() {} }
+  },
+})
 let mongo
 let owner
 let member
@@ -74,6 +83,40 @@ test('workspace role permissions are enforced for all four roles', async () => {
   const hidden = await api.get(`/api/boards/${boardId}`)
     .set('Authorization', `Bearer ${(await register('outsider@example.test')).token}`)
   assert.equal(hidden.status, 404)
+})
+
+test('workspace chat persists member messages and emits them to the workspace room', async () => {
+  socketEvents.length = 0
+  const sent = await api.post(`/api/chat/workspaces/${workspaceId}/messages`)
+    .set('Authorization', `Bearer ${member.token}`)
+    .send({ text: '  Hello, team!  ' })
+  assert.equal(sent.status, 201)
+  assert.equal(sent.body.text, 'Hello, team!')
+  assert.equal(sent.body.userId, member.user.id)
+
+  const history = await api.get(`/api/chat/workspaces/${workspaceId}/messages`)
+    .set('Authorization', `Bearer ${owner.token}`)
+  assert.equal(history.status, 200)
+  assert.equal(history.body.length, 1)
+  assert.equal(history.body[0].id, sent.body.id)
+  assert.ok(socketEvents.some((item) => item.room === `workspace:${workspaceId}` && item.event === 'chat:message' && item.payload.id === sent.body.id))
+
+  const outsider = await register('chat-outsider@example.test', 'Chat Outsider')
+  const denied = await api.get(`/api/chat/workspaces/${workspaceId}/messages`)
+    .set('Authorization', `Bearer ${outsider.token}`)
+  assert.equal(denied.status, 404)
+})
+
+test('workspace chat rejects empty and oversized messages', async () => {
+  const empty = await api.post(`/api/chat/workspaces/${workspaceId}/messages`)
+    .set('Authorization', `Bearer ${member.token}`)
+    .send({ text: '  ' })
+  assert.equal(empty.status, 400)
+
+  const oversized = await api.post(`/api/chat/workspaces/${workspaceId}/messages`)
+    .set('Authorization', `Bearer ${member.token}`)
+    .send({ text: 'x'.repeat(1001) })
+  assert.equal(oversized.status, 400)
 })
 
 test('simultaneous edits to one card reject the stale writer and keep one canonical state', async () => {
