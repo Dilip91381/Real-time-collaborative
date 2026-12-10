@@ -249,6 +249,74 @@ function BoardView({ board, status, presence, canEdit, onNewCard, onEditCard, on
   )
 }
 
+function WorkspaceRail({ board, status, presence }) {
+  const cards = (board?.cards || []).filter((card) => !card.archived)
+  const completedCards = cards.filter((card) => card.status === 'done').length
+  const completion = cards.length ? Math.round((completedCards / cards.length) * 100) : 0
+  const today = new Date().toISOString().slice(0, 10)
+  const upcomingCards = cards
+    .filter((card) => card.dueDate && card.dueDate >= today)
+    .sort((first, second) => first.dueDate.localeCompare(second.dueDate))
+    .slice(0, 3)
+  const recentActivity = (board?.activity || []).slice(0, 4)
+
+  return (
+    <aside className="workspace-rail" aria-label="Workspace overview">
+      <div className="rail-team">
+        <div>
+          <span className="rail-eyebrow">YOUR TEAM</span>
+          <strong>{presence.length ? `${presence.length} online` : 'Just you for now'}</strong>
+        </div>
+        <div className="rail-avatars">
+          {presence.slice(0, 3).map((person) => (
+            <span className="rail-avatar" key={person.id} title={person.name}>
+              {person.name.split(' ').map((part) => part[0]).join('').slice(0, 2).toUpperCase()}
+            </span>
+          ))}
+          {presence.length > 3 && <span className="rail-avatar rail-avatar-more">+{presence.length - 3}</span>}
+        </div>
+      </div>
+
+      <section className="rail-card progress-card">
+        <div className="rail-card-heading"><span>Board progress</span><span>{completion}%</span></div>
+        <div className="progress-track"><span style={{ width: `${completion}%` }} /></div>
+        <p>{completedCards} of {cards.length} {cards.length === 1 ? 'task' : 'tasks'} completed</p>
+        <div className="progress-total"><strong>{cards.length}</strong><span>active tasks</span><i>✦</i></div>
+      </section>
+
+      <section className="rail-card upcoming-card">
+        <div className="rail-card-heading"><span>Coming up</span><span className="rail-live-dot" /></div>
+        {upcomingCards.length ? (
+          <div className="upcoming-list">
+            {upcomingCards.map((card) => (
+              <article className="upcoming-item" key={card.id}>
+                <span className={`upcoming-priority ${card.priority || 'medium'}`} />
+                <div><strong>{card.title}</strong><small>{new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric' }).format(new Date(`${card.dueDate}T12:00:00`))}</small></div>
+              </article>
+            ))}
+          </div>
+        ) : <p className="rail-empty">No upcoming due dates. You&apos;re all caught up.</p>}
+      </section>
+
+      <section className="rail-card recent-card">
+        <div className="rail-card-heading"><span>Recent activity</span><span className="rail-activity-count">{recentActivity.length}</span></div>
+        {recentActivity.length ? (
+          <div className="rail-activity-list">
+            {recentActivity.map((item) => (
+              <article className="rail-activity-item" key={item.id}>
+                <span className="rail-activity-avatar">{item.userName.split(' ').map((part) => part[0]).join('').slice(0, 2).toUpperCase()}</span>
+                <div><p><strong>{item.userName}</strong> {item.action}{item.cardTitle ? <> <b>{item.cardTitle}</b></> : null}</p><small>{new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(new Date(item.createdAt))}</small></div>
+              </article>
+            ))}
+          </div>
+        ) : <p className="rail-empty">Your team&apos;s updates will show up here.</p>}
+      </section>
+
+      <div className="rail-sync" data-status={status}><span />{status === 'online' ? 'Everything is in sync' : status === 'syncing' ? 'Syncing your changes…' : status === 'offline' ? 'Working offline' : 'Reconnecting…'}</div>
+    </aside>
+  )
+}
+
 export default function App() {
   const [token, setTokenState] = useState(getToken)
   const [session, setSession] = useState(null)
@@ -743,7 +811,7 @@ export default function App() {
           </div>
         </header>
         <div className="board-subheading">
-          <p>Keep the team aligned. Every change syncs live.</p>
+          <p>Make things simple. Keep your team in sync.</p>
           {board?.activity?.[0] && <span>Last updated by {board.activity[0].userName}</span>}
         </div>
         {fatalError && <div className="inline-error" role="alert">{fatalError} <button onClick={() => setFatalError('')}>Dismiss</button></div>}
@@ -763,6 +831,7 @@ export default function App() {
         {activityOpen && board && <section className="activity-feed"><header><h2>Board activity</h2><span>Latest updates</span></header>{board.activity.slice(0, 12).map((item) => <article key={item.id}><span className="activity-avatar">{item.userName.split(' ').map((part) => part[0]).join('').slice(0, 2).toUpperCase()}</span><p><strong>{item.userName}</strong> {item.action}{item.cardTitle ? <> <b>{item.cardTitle}</b></> : null}<small>{new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(new Date(item.createdAt))}</small></p></article>)}{board.activity.length === 0 && <p className="member-empty">No activity yet.</p>}</section>}
         {board && <div className="board-summary">{boardCards.length} active {boardCards.length === 1 ? 'card' : 'cards'} <span>·</span> {presence.length} {presence.length === 1 ? 'person' : 'people'} viewing</div>}
       </main>
+      <WorkspaceRail board={board} status={status} presence={presence} />
       {dialog && <CardDialog
         key={dialog.card?.id || dialog.listId}
         card={dialog.card} canEdit={canEdit} editingUsers={cardEditors[dialog.card?.id] || []}
