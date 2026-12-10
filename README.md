@@ -66,3 +66,33 @@ Most recent local run: **PASS** — 50 distinct users made concurrent card chang
 
 This repository is not deployed and does not contain public demo credentials. Public hosting and role-specific demo accounts require deployment/database configuration and credentials from the project owner. Do not expose a production `JWT_SECRET` or database URI in the frontend.
 
+## Deploy the frontend on Vercel
+
+The React frontend can be deployed on Vercel while the Express API and MongoDB are hosted separately.
+
+1. Import the repository into Vercel.
+2. Set the project root directory to `frontend`.
+3. Use the following build settings:
+
+   - Framework preset: `Vite`
+   - Build command: `npm run build`
+   - Output directory: `dist`
+
+4. Add the frontend environment variable:
+
+   ```text
+   VITE_API_URL=https://your-api-host.example
+   ```
+
+5. Configure the backend with:
+
+   ```text
+   CLIENT_ORIGIN=https://your-vercel-project.vercel.app
+   MONGODB_URI=your-production-mongodb-uri
+   JWT_SECRET=your-long-random-secret
+   ```
+
+6. Redeploy the frontend after changing `VITE_API_URL`.
+
+The backend is not deployed by the frontend build. It must be deployed to a Node.js host that supports long-running Express and Socket.IO servers. The API origin must allow the Vercel domain through `CLIENT_ORIGIN`, and the production MongoDB database must allow connections from the backend host.
+
