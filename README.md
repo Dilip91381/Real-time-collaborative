@@ -66,6 +66,3 @@ Most recent local run: **PASS** — 50 distinct users made concurrent card chang
 
 This repository is not deployed and does not contain public demo credentials. Public hosting and role-specific demo accounts require deployment/database configuration and credentials from the project owner. Do not expose a production `JWT_SECRET` or database URI in the frontend.
 
-## AI disclosure
-
-Copilot SDK in VS Code was used to inspect and implement the application, create focused tests and a 50-user load script, and run build/lint/test validation. The project does not use a hosted real-time collaboration or sync product; board synchronization is implemented in this codebase.
