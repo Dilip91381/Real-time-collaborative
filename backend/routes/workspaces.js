@@ -1,122 +1,113 @@
-import { createHash, randomBytes } from 'node:crypto'
 import { Router } from 'express'
-import Board from '../models/Board.js'
-import User from '../models/User.js'
+import { createHash, randomBytes } from 'node:crypto'
 import Workspace from '../models/Workspace.js'
-import { authenticate } from '../middleware/auth.js'
-import { getMembership } from '../middleware/workspaceAccess.js'
+import Invitation from '../models/Invitation.js'
+import User from '../models/User.js'
+import { HttpError, asyncRoute } from '../lib/errors.js'
+import { requireAuth, loadWorkspace, requireRole } from '../middleware/auth.js'
+import { disconnectWorkspaceMember } from '../lib/realtime.js'
 
 const router = Router()
-const defaultLists = [
-  { id: 'todo', title: 'To do', position: 0 },
-  { id: 'progress', title: 'In progress', position: 1 },
-  { id: 'review', title: 'In review', position: 2 },
-  { id: 'done', title: 'Done', position: 3 },
-]
+router.use(requireAuth)
 
-router.use(authenticate)
+router.get('/', asyncRoute(async (request, response) => {
+  const workspaces = await Workspace.find({ 'members.user': request.user._id }).lean()
+  response.json({ workspaces })
+}))
 
-router.post('/', async (request, response) => {
-  const name = typeof request.body?.name === 'string' ? request.body.name.trim() : ''
-  if (!name || name.length > 100) return response.status(400).json({ error: 'Workspace name is required (100 characters max).' })
+router.post('/', asyncRoute(async (request, response) => {
+  if (!request.body.name?.trim()) throw new HttpError(400, 'A workspace name is required.')
   const workspace = await Workspace.create({
-    name,
-    members: [{ userId: request.user.id, role: 'Owner' }],
+    name: request.body.name.trim(),
+    members: [{ user: request.user._id, role: 'Owner' }],
   })
-  const board = await Board.create({ workspaceId: workspace.id, title: 'Team board', lists: defaultLists })
-  response.status(201).json({
-    workspace: { id: workspace.id, name: workspace.name, role: 'Owner' },
-    board: { id: board.id, title: board.title, workspaceId: workspace.id },
-  })
-})
+  response.status(201).json({ workspace })
+}))
 
-router.get('/:workspaceId/members', async (request, response) => {
-  const { workspace, role } = await getMembership(request.params.workspaceId, request.user.id)
-  if (!workspace || !role) return response.status(404).json({ error: 'Workspace not found.' })
-  const users = await User.find({ _id: { $in: workspace.members.map((member) => member.userId) } }).select('_id name email')
-  response.json(workspace.members.map((member) => {
-    const user = users.find(({ id }) => member.userId.equals(id))
-    return { id: user.id, name: user.name, email: user.email, role: member.role }
-  }))
-})
+router.get('/:workspaceId', loadWorkspace, (request, response) => response.json({ workspace: request.workspace }))
 
-router.post('/:workspaceId/invitations', async (request, response) => {
-  const { workspace, role } = await getMembership(request.params.workspaceId, request.user.id)
-  if (!workspace || !role) return response.status(404).json({ error: 'Workspace not found.' })
-  if (role !== 'Owner' && role !== 'Admin') return response.status(403).json({ error: 'Only workspace owners and admins can invite members.' })
-  const email = typeof request.body?.email === 'string' ? request.body.email.trim().toLowerCase() : ''
-  const invitedRole = ['Admin', 'Member', 'Viewer'].includes(request.body?.role) ? request.body.role : 'Member'
-  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return response.status(400).json({ error: 'Enter a valid email address.' })
-  const token = randomBytes(32).toString('hex')
-  workspace.invitations.push({
+router.patch('/:workspaceId', loadWorkspace, requireRole('Owner'), asyncRoute(async (request, response) => {
+  if (!request.body.name?.trim()) throw new HttpError(400, 'A workspace name is required.')
+  request.workspace.name = request.body.name.trim()
+  await request.workspace.save()
+  response.json({ workspace: request.workspace })
+}))
+
+router.post('/:workspaceId/invitations', loadWorkspace, requireRole('Admin'), asyncRoute(async (request, response) => {
+  const { email, role = 'Member' } = request.body
+  if (!email || !['Admin', 'Member', 'Viewer'].includes(role)) {
+    throw new HttpError(400, 'A valid email and role are required.')
+  }
+  const normalizedEmail = email.toLowerCase().trim()
+  const existingUser = await User.findOne({ email: normalizedEmail })
+  if (existingUser && request.workspace.members.some((member) => String(member.user) === String(existingUser._id))) {
+    throw new HttpError(409, 'This user is already a workspace member.')
+  }
+  const token = randomBytes(32).toString('base64url')
+  const invitation = await Invitation.create({
+    workspace: request.workspace._id,
+    email: normalizedEmail,
+    role,
     tokenHash: createHash('sha256').update(token).digest('hex'),
-    email,
-    role: invitedRole,
+    invitedBy: request.user._id,
     expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
   })
-  await workspace.save()
   response.status(201).json({
-    inviteUrl: `${process.env.CLIENT_ORIGIN || 'http://localhost:5173'}/?invite=${token}`,
-    expiresAt: workspace.invitations[workspace.invitations.length - 1].expiresAt,
+    invitation: { id: invitation._id, email: invitation.email, role, expiresAt: invitation.expiresAt },
+    inviteLink: `/invitations/${token}`,
   })
-})
+}))
 
-router.post('/invitations/:token/accept', async (request, response) => {
+router.post('/invitations/:token/accept', asyncRoute(async (request, response) => {
   const tokenHash = createHash('sha256').update(request.params.token).digest('hex')
-  const workspace = await Workspace.findOne({ 'invitations.tokenHash': tokenHash })
-  const invite = workspace?.invitations.find((item) => item.tokenHash === tokenHash)
-  if (!workspace || !invite || invite.expiresAt <= new Date()) {
-    return response.status(410).json({ error: 'This invitation is invalid or has expired.' })
+  const invitation = await Invitation.findOne({
+    tokenHash,
+    acceptedAt: { $exists: false },
+    revokedAt: { $exists: false },
+    expiresAt: { $gt: new Date() },
+  })
+  if (!invitation || invitation.email !== request.user.email) {
+    throw new HttpError(404, 'Invitation is invalid or expired.')
   }
-  if (invite.email && invite.email !== request.user.email) {
-    return response.status(403).json({ error: 'Sign in with the email address this invitation was sent to.' })
+  const workspace = await Workspace.findById(invitation.workspace)
+  if (!workspace) throw new HttpError(404, 'Workspace not found.')
+  if (!workspace.members.some((member) => String(member.user) === String(request.user._id))) {
+    workspace.members.push({ user: request.user._id, role: invitation.role })
+    await workspace.save()
   }
-  const existing = workspace.members.find((member) => member.userId.equals(request.user.id))
-  if (existing) {
-    await Workspace.updateOne({ _id: workspace.id }, { $pull: { invitations: { tokenHash } } })
-    return response.json({ id: workspace.id, name: workspace.name, role: existing.role })
-  }
-  const joined = await Workspace.findOneAndUpdate({
-    _id: workspace.id,
-    invitations: { $elemMatch: { tokenHash, expiresAt: { $gt: new Date() }, email: invite.email } },
-    'members.userId': { $ne: request.user.id },
-  }, {
-    $push: { members: { userId: request.user.id, role: invite.role } },
-    $pull: { invitations: { tokenHash } },
-  }, { new: true })
-  if (!joined) return response.status(410).json({ error: 'This invitation has already been used or has expired.' })
-  response.status(201).json({ id: workspace.id, name: workspace.name, role: invite.role })
-})
+  invitation.acceptedAt = new Date()
+  await invitation.save()
+  response.json({ workspace })
+}))
 
-router.patch('/:workspaceId/members/:userId', async (request, response) => {
-  const { workspace, role } = await getMembership(request.params.workspaceId, request.user.id)
-  if (!workspace || !role) return response.status(404).json({ error: 'Workspace not found.' })
-  if (role !== 'Owner' && role !== 'Admin') return response.status(403).json({ error: 'Only workspace owners and admins can manage roles.' })
-  const member = workspace.members.find((item) => item.userId.toString() === request.params.userId)
-  if (!member) return response.status(404).json({ error: 'Member not found.' })
-  const nextRole = request.body?.role
-  if (!['Admin', 'Member', 'Viewer'].includes(nextRole)) return response.status(400).json({ error: 'Choose Admin, Member, or Viewer.' })
-  if (member.role === 'Owner' || (role === 'Admin' && member.role === 'Admin')) {
-    return response.status(403).json({ error: 'Only an owner can change an owner or admin role.' })
-  }
-  member.role = nextRole
-  await workspace.save()
-  response.json({ id: member.userId.toString(), role: member.role })
-})
-
-router.delete('/:workspaceId/members/:userId', async (request, response) => {
-  const { workspace, role } = await getMembership(request.params.workspaceId, request.user.id)
-  if (!workspace || !role) return response.status(404).json({ error: 'Workspace not found.' })
-  if (role !== 'Owner' && role !== 'Admin') return response.status(403).json({ error: 'Only workspace owners and admins can remove members.' })
-  const member = workspace.members.find((item) => item.userId.toString() === request.params.userId)
-  if (!member) return response.status(404).json({ error: 'Member not found.' })
-  if (member.role === 'Owner' || (role === 'Admin' && member.role === 'Admin')) {
-    return response.status(403).json({ error: 'Only an owner can remove an owner or admin.' })
-  }
-  workspace.members = workspace.members.filter((item) => item !== member)
-  await workspace.save()
-  request.app.get('io').in(`user:${request.params.userId}`).disconnectSockets(true)
+router.delete('/:workspaceId/invitations/:invitationId', loadWorkspace, requireRole('Admin'), asyncRoute(async (request, response) => {
+  const invitation = await Invitation.findOneAndUpdate(
+    { _id: request.params.invitationId, workspace: request.workspace._id, acceptedAt: { $exists: false } },
+    { revokedAt: new Date() },
+    { new: true },
+  )
+  if (!invitation) throw new HttpError(404, 'Invitation not found.')
   response.status(204).end()
-})
+}))
+
+router.patch('/:workspaceId/members/:userId', loadWorkspace, requireRole('Owner'), asyncRoute(async (request, response) => {
+  const role = request.body.role
+  if (!['Admin', 'Member', 'Viewer'].includes(role)) throw new HttpError(400, 'Invalid role.')
+  const member = request.workspace.members.find((item) => String(item.user) === request.params.userId)
+  if (!member) throw new HttpError(404, 'Member not found.')
+  member.role = role
+  await request.workspace.save()
+  response.json({ member })
+}))
+
+router.delete('/:workspaceId/members/:userId', loadWorkspace, requireRole('Owner'), asyncRoute(async (request, response) => {
+  if (request.params.userId === String(request.user._id)) throw new HttpError(400, 'The owner cannot remove themselves.')
+  const before = request.workspace.members.length
+  request.workspace.members = request.workspace.members.filter((member) => String(member.user) !== request.params.userId)
+  if (request.workspace.members.length === before) throw new HttpError(404, 'Member not found.')
+  await request.workspace.save()
+  disconnectWorkspaceMember(request.app.locals.io, request.workspace._id, request.params.userId)
+  response.status(204).end()
+}))
 
 export default router

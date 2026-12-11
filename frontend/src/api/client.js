@@ -25,7 +25,6 @@ export async function request(path, options = {}) {
   } catch {
     throw new Error('Network unavailable')
   }
-
   if (response.status === 204) return null
   const payload = await response.json().catch(() => ({}))
   if (!response.ok) {
