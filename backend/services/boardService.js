@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto'
 import Board from '../models/Board.js'
 import Activity from '../models/Activity.js'
 import Workspace from '../models/Workspace.js'
+import User from '../models/User.js'
+import Notification from '../models/Notification.js'
 import { ConflictError, HttpError } from '../lib/errors.js'
 
 const cardFields = ['title', 'description', 'status', 'priority', 'labels', 'dueDate', 'assignees', 'checklist']
@@ -32,12 +34,45 @@ function ensureRevision(board, expectedRevision) {
   }
 }
 
-async function assertAssignees(workspace, assignees) {
-  if (!Array.isArray(assignees)) return
-  const members = new Set(workspace.members.map((member) => String(member.user)))
-  if (assignees.some((id) => !members.has(String(id)))) {
+async function normalizeAssignees(workspace, assignees) {
+  if (!Array.isArray(assignees) || assignees.length === 0) return []
+  const memberIds = new Set(workspace.members.map((member) => String(member.user)))
+  const directIds = assignees.filter((item) => /^[0-9a-f]{24}$/i.test(String(item)))
+  const emails = assignees.filter((item) => !/^[0-9a-f]{24}$/i.test(String(item))).map((item) => String(item).toLowerCase().trim())
+  const usersByEmail = await User.find({ email: { $in: emails } }).select('_id email').lean()
+  const resolvedIds = [
+    ...directIds.map(String),
+    ...usersByEmail.map((user) => String(user._id)),
+  ]
+  if (emails.some((email) => !usersByEmail.some((user) => user.email === email)) ||
+    resolvedIds.some((id) => !memberIds.has(id))) {
     throw new HttpError(400, 'Every assignee must be a workspace member.')
   }
+  return [...new Set(resolvedIds)]
+}
+
+async function notifyUsers({ recipients, actor, workspace, board, card, type, message, dedupePrefix }) {
+  const operations = [...new Set(recipients.map(String))]
+    .filter((recipient) => recipient !== String(actor))
+    .map((recipient) => ({
+      updateOne: {
+        filter: { dedupeKey: `${dedupePrefix}:${recipient}` },
+        update: {
+          $setOnInsert: {
+            recipient,
+            actor,
+            workspace,
+            board,
+            card,
+            type,
+            message,
+            dedupeKey: `${dedupePrefix}:${recipient}`,
+          },
+        },
+        upsert: true,
+      },
+    }))
+  if (operations.length) await Notification.bulkWrite(operations)
 }
 
 async function saveBoard(board, expectedRevision, update, activity, arrayFilters) {
@@ -103,6 +138,40 @@ export async function updateBoard({ board, actor, title, expectedRevision }) {
   })
 }
 
+export async function setBoardArchived({ board, actor, archived }) {
+  const before = { archived: board.archived }
+  const after = { archived: Boolean(archived) }
+  const saved = await Board.findOneAndUpdate(
+    { _id: board._id, revision: board.revision },
+    { $set: after, $inc: { revision: 1 } },
+    { new: true, runValidators: true },
+  )
+  if (!saved) throw new ConflictError('The board changed. Refresh and retry.')
+  await Activity.create({
+    workspace: board.workspace,
+    board: board._id,
+    actor,
+    action: archived ? 'board.archive' : 'board.restore',
+    entityType: 'board',
+    entityId: String(board._id),
+    before,
+    after,
+    beforeRevision: board.revision,
+    afterRevision: board.revision + 1,
+  })
+  return saved
+}
+
+export async function deleteBoard({ board, actor }) {
+  const deleted = await Board.findOneAndDelete({ _id: board._id, workspace: board.workspace })
+  if (!deleted) throw new HttpError(404, 'Board not found.')
+  await Promise.all([
+    Activity.deleteMany({ board: board._id }),
+    Notification.deleteMany({ board: board._id }),
+  ])
+  return deleted
+}
+
 export async function createList({ board, actor, title, expectedRevision }) {
   ensureRevision(board, expectedRevision)
   if (!title?.trim()) throw new HttpError(400, 'A list title is required.')
@@ -120,7 +189,7 @@ export async function createList({ board, actor, title, expectedRevision }) {
   })
 }
 
-export async function updateList({ board, actor, listId, title, archived, expectedRevision }) {
+export async function updateList({ board, actor, listId, title, archived, position, expectedRevision }) {
   ensureRevision(board, expectedRevision)
   const current = plain(listById(board, listId))
   const update = {}
@@ -130,8 +199,16 @@ export async function updateList({ board, actor, listId, title, archived, expect
   }
   if (archived !== undefined) update.archived = Boolean(archived)
   const after = { ...current, ...update }
+  let lists = board.lists.map(plain)
+  if (position !== undefined) {
+    const nextPosition = Math.max(0, Math.min(Number(position) || 0, lists.length - 1))
+    const moving = lists.find((list) => list.id === listId)
+    lists = lists.filter((list) => list.id !== listId)
+    lists.splice(nextPosition, 0, moving)
+    lists.forEach((list, index) => { list.position = index })
+  }
   return saveBoard(board, expectedRevision, {
-    $set: { 'lists.$[item]': after },
+    $set: position === undefined ? { 'lists.$[item]': after } : { lists },
     $inc: { revision: 1 },
   }, {
     actor,
@@ -142,7 +219,7 @@ export async function updateList({ board, actor, listId, title, archived, expect
     after,
     beforeRevision: expectedRevision,
     afterRevision: expectedRevision + 1,
-  }, [{ 'item.id': listId }])
+  }, position === undefined ? [{ 'item.id': listId }] : undefined)
 }
 
 export async function deleteList({ board, actor, listId, expectedRevision }) {
@@ -171,7 +248,7 @@ export async function createCard({ board, workspace, actor, input, expectedRevis
   if (!board.lists.some((list) => list.id === input.status && !list.archived)) {
     throw new HttpError(400, 'The card status must identify an active list.')
   }
-  await assertAssignees(workspace, input.assignees || [])
+  const assignees = await normalizeAssignees(workspace, input.assignees || [])
   const position = board.cards.filter((card) => card.status === input.status && !card.archived).length
   const card = {
     id: randomUUID(),
@@ -181,14 +258,14 @@ export async function createCard({ board, workspace, actor, input, expectedRevis
     priority: ['low', 'medium', 'high'].includes(input.priority) ? input.priority : 'medium',
     labels: Array.isArray(input.labels) ? input.labels : [],
     dueDate: input.dueDate || '',
-    assignees: input.assignees || [],
+    assignees,
     position,
     comments: [],
     checklist: Array.isArray(input.checklist) ? input.checklist : [],
     archived: false,
     revision: 1,
   }
-  return saveBoard(board, expectedRevision, {
+  const saved = await saveBoard(board, expectedRevision, {
     $push: { cards: card },
     $inc: { revision: 1 },
   }, {
@@ -199,24 +276,38 @@ export async function createCard({ board, workspace, actor, input, expectedRevis
     after: plain(card),
     afterRevision: 1,
   })
+  await notifyUsers({
+    recipients: assignees,
+    actor,
+    workspace: workspace._id,
+    board: board._id,
+    card: card.id,
+    type: 'assignment',
+    message: `You were assigned to "${card.title}".`,
+    dedupePrefix: `assignment:${board._id}:${card.id}`,
+  })
+  return saved
 }
 
 export async function updateCard({ board, workspace, actor, cardId, input, expectedRevision }) {
   ensureRevision(board, expectedRevision)
   const current = plain(cardById(board, cardId))
-  if (input.expectedRevision !== undefined && input.expectedRevision !== current.revision) {
+  const cardRevision = input.cardRevision ?? input.expectedRevision
+  if (cardRevision !== undefined && cardRevision !== current.revision) {
     throw new ConflictError('The card changed. Refresh and retry.', {
-      expectedRevision: input.expectedRevision,
+      expectedRevision: cardRevision,
       currentRevision: current.revision,
     })
   }
   if (input.status && !board.lists.some((list) => list.id === input.status && !list.archived)) {
     throw new HttpError(400, 'The card status must identify an active list.')
   }
-  if (input.assignees) await assertAssignees(workspace, input.assignees)
+  const normalizedAssignees = input.assignees === undefined
+    ? undefined
+    : await normalizeAssignees(workspace, input.assignees)
   const updates = {}
   for (const field of cardFields) {
-    if (input[field] !== undefined) updates[field] = input[field]
+    if (input[field] !== undefined) updates[field] = field === 'assignees' ? normalizedAssignees : input[field]
   }
   if (updates.title !== undefined && !updates.title.trim()) throw new HttpError(400, 'A card title is required.')
   const after = { ...current, ...updates, revision: current.revision + 1 }
@@ -237,6 +328,19 @@ export async function updateCard({ board, workspace, actor, cardId, input, expec
     after,
     beforeRevision: current.revision,
     afterRevision: after.revision,
+  })
+  const newlyAssigned = normalizedAssignees
+    ? normalizedAssignees.filter((id) => !current.assignees.map(String).includes(String(id)))
+    : []
+  await notifyUsers({
+    recipients: newlyAssigned,
+    actor,
+    workspace: workspace._id,
+    board: board._id,
+    card: cardId,
+    type: 'assignment',
+    message: `You were assigned to "${after.title}".`,
+    dedupePrefix: `assignment:${board._id}:${cardId}:${after.revision}`,
   })
   return saved
 }
@@ -331,11 +435,11 @@ export async function deleteCard({ board, actor, cardId, expectedRevision }) {
   return saved
 }
 
-export async function addComment({ board, actor, cardId, body, expectedRevision }) {
+export async function addComment({ board, actor, actorName = '', cardId, body, expectedRevision }) {
   ensureRevision(board, expectedRevision)
   if (!body?.trim()) throw new HttpError(400, 'A comment is required.')
   const current = plain(cardById(board, cardId))
-  const comment = { id: randomUUID(), author: actor, body: body.trim(), createdAt: new Date() }
+  const comment = { id: randomUUID(), author: actor, authorName, body: body.trim(), createdAt: new Date() }
   const after = { ...current, comments: [...current.comments, comment], revision: current.revision + 1 }
   const saved = await Board.findOneAndUpdate(
     { _id: board._id, workspace: board.workspace, revision: expectedRevision, 'cards.id': cardId, 'cards.revision': current.revision },
@@ -347,6 +451,22 @@ export async function addComment({ board, actor, cardId, body, expectedRevision 
     workspace: board.workspace, board: board._id, actor,
     action: 'comment.create', entityType: 'card', entityId: cardId,
     before: current, after, beforeRevision: current.revision, afterRevision: after.revision,
+  })
+  const members = await User.find({
+    _id: { $in: board.workspace ? (await Workspace.findById(board.workspace))?.members.map((member) => member.user) : [] },
+  }).select('_id name').lean()
+  const mentioned = members
+    .filter((user) => body.toLowerCase().includes(`@${user.name.toLowerCase()}`))
+    .map((user) => String(user._id))
+  await notifyUsers({
+    recipients: mentioned,
+    actor,
+    workspace: board.workspace,
+    board: board._id,
+    card: cardId,
+    type: 'mention',
+    message: `You were mentioned in a comment on "${current.title}".`,
+    dedupePrefix: `mention:${board._id}:${cardId}:${comment.id}`,
   })
   return saved
 }
@@ -427,7 +547,12 @@ export async function getActivities(board, entityType, entityId) {
   const filter = { board: board._id }
   if (entityType) filter.entityType = entityType
   if (entityId) filter.entityId = entityId
-  return Activity.find(filter).sort({ createdAt: -1 }).limit(200).lean()
+  const activities = await Activity.find(filter).populate('actor', 'name').sort({ createdAt: -1 }).limit(200).lean()
+  return activities.map((activity) => ({
+    ...activity,
+    actorId: String(activity.actor?._id || activity.actor),
+    actorName: activity.actor?.name || 'Unknown user',
+  }))
 }
 
 export async function requireWorkspace(workspaceId) {

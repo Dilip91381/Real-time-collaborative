@@ -120,7 +120,8 @@ test('offline replay is idempotent and records applied operations', async () => 
     const second = await fetch(`http://127.0.0.1:${port}/api/offline/replay`, options)
     assert.equal(first.status, 200)
     assert.equal(second.status, 200)
-    assert.equal((await first.json()).results[0].status, 'applied')
+    const firstResult = (await first.json()).results[0]
+    assert.equal(firstResult.status, 'applied', firstResult.error)
     assert.equal((await second.json()).results[0].status, 'applied')
     assert.equal(records.size, 1)
   } finally {

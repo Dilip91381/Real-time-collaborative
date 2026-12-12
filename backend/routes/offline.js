@@ -6,6 +6,7 @@ import { HttpError, asyncRoute } from '../lib/errors.js'
 import { requireAuth } from '../middleware/auth.js'
 import {
   createCard, updateCard, moveCard, setCardArchived, deleteCard, createList, updateList, deleteList,
+  updateBoard, addComment,
 } from '../services/boardService.js'
 import { emitBoardUpdate } from '../lib/realtime.js'
 
@@ -75,11 +76,17 @@ async function replayOperation(request, operation) {
     case 'card.delete':
       result = await deleteCard({ board, actor: request.user._id, cardId: payload.cardId, expectedRevision: payload.expectedRevision })
       break
+    case 'card.comment':
+      result = await addComment({ board, actor: request.user._id, actorName: request.user.name, cardId: payload.cardId, body: payload.body, expectedRevision: payload.expectedRevision })
+      break
+    case 'board.update':
+      result = await updateBoard({ board, actor: request.user._id, title: payload.title, expectedRevision: payload.expectedRevision })
+      break
     case 'list.create':
       result = await createList({ board, actor: request.user._id, title: payload.title, expectedRevision: payload.expectedRevision })
       break
     case 'list.update':
-      result = await updateList({ board, actor: request.user._id, listId: payload.listId, title: payload.title, archived: payload.archived, expectedRevision: payload.expectedRevision })
+      result = await updateList({ board, actor: request.user._id, listId: payload.listId, title: payload.title, archived: payload.archived, position: payload.position, expectedRevision: payload.expectedRevision })
       break
     case 'list.delete':
       result = await deleteList({ board, actor: request.user._id, listId: payload.listId, expectedRevision: payload.expectedRevision })

@@ -1,5 +1,5 @@
 export function emitBoardUpdate(io, workspaceId, boardId, event, payload) {
-  io?.to(`workspace:${workspaceId}`).to(`board:${boardId}`).emit(event, payload)
+  io?.to(`board:${boardId}`).emit(event, payload)
 }
 
 export function disconnectWorkspaceMember(io, workspaceId, userId) {

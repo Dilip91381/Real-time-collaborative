@@ -5,6 +5,8 @@ import authRoutes from './routes/auth.js'
 import workspaceRoutes from './routes/workspaces.js'
 import boardRoutes from './routes/boards.js'
 import offlineRoutes from './routes/offline.js'
+import notificationRoutes from './routes/notifications.js'
+import internalRoutes from './routes/internal.js'
 import { HttpError } from './lib/errors.js'
 
 export function createApp(io) {
@@ -23,6 +25,8 @@ export function createApp(io) {
   app.use('/api/workspaces', workspaceRoutes)
   app.use('/api/boards', boardRoutes)
   app.use('/api/offline', offlineRoutes)
+  app.use('/api/notifications', notificationRoutes)
+  app.use('/api/internal', internalRoutes)
 
   app.use((_request, _response, next) => next(new HttpError(404, 'Route not found.')))
   app.use((error, _request, response, _next) => {

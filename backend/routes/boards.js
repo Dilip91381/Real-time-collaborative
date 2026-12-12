@@ -3,7 +3,7 @@ import Board from '../models/Board.js'
 import { HttpError, asyncRoute } from '../lib/errors.js'
 import { requireAuth, loadWorkspace, loadBoard, requireRole } from '../middleware/auth.js'
 import {
-  createBoard, updateBoard, createList, updateList, deleteList, createCard, updateCard, moveCard,
+  createBoard, updateBoard, setBoardArchived, deleteBoard, createList, updateList, deleteList, createCard, updateCard, moveCard,
   setCardArchived, deleteCard, addComment, updateChecklist, undoActivity, getActivities,
 } from '../services/boardService.js'
 import { emitBoardUpdate } from '../lib/realtime.js'
@@ -38,7 +38,8 @@ router.post('/:workspaceId/:boardId/lists', loadWorkspace, loadBoard, requireRol
 router.patch('/:workspaceId/:boardId/lists/:listId', loadWorkspace, loadBoard, requireRole('Member'), asyncRoute(async (request, response) => {
   const board = await updateList({
     board: request.board, actor: request.user._id, listId: request.params.listId,
-    title: request.body.title, archived: request.body.archived, expectedRevision: request.body.expectedRevision,
+    title: request.body.title, archived: request.body.archived, position: request.body.position,
+    expectedRevision: request.body.expectedRevision,
   })
   emitBoardUpdate(request.app.locals.io, request.workspace._id, board._id, 'board:updated', { board })
   response.json({ board })
@@ -100,8 +101,8 @@ router.delete('/:workspaceId/:boardId/cards/:cardId', loadWorkspace, loadBoard, 
 
 router.post('/:workspaceId/:boardId/cards/:cardId/comments', loadWorkspace, loadBoard, requireRole('Member'), asyncRoute(async (request, response) => {
   const board = await addComment({
-    board: request.board, actor: request.user._id, cardId: request.params.cardId,
-    body: request.body.body, expectedRevision: request.body.expectedRevision,
+    board: request.board, actor: request.user._id, actorName: request.user.name, cardId: request.params.cardId,
+    body: request.body.body ?? request.body.text, expectedRevision: request.body.expectedRevision,
   })
   emitBoardUpdate(request.app.locals.io, request.workspace._id, board._id, 'board:updated', { board })
   response.status(201).json({ board })
@@ -127,18 +128,22 @@ router.post('/:workspaceId/:boardId/activity/:activityId/undo', loadWorkspace, l
   response.json({ board })
 }))
 
+router.post('/:workspaceId/:boardId/archive', loadWorkspace, loadBoard, requireRole('Admin'), asyncRoute(async (request, response) => {
+  const board = await setBoardArchived({ board: request.board, actor: request.user._id, archived: true })
+  emitBoardUpdate(request.app.locals.io, request.workspace._id, board._id, 'board:archived', { boardId: board._id })
+  response.json({ board })
+}))
+
 router.delete('/:workspaceId/:boardId', loadWorkspace, loadBoard, requireRole('Admin'), asyncRoute(async (request, response) => {
-  request.board.archived = true
-  await request.board.save()
-  emitBoardUpdate(request.app.locals.io, request.workspace._id, request.board._id, 'board:archived', { boardId: request.board._id })
+  await deleteBoard({ board: request.board, actor: request.user._id })
+  emitBoardUpdate(request.app.locals.io, request.workspace._id, request.board._id, 'board:deleted', { boardId: request.board._id })
   response.status(204).end()
 }))
 
 router.post('/:workspaceId/:boardId/restore', loadWorkspace, loadBoard, requireRole('Admin'), asyncRoute(async (request, response) => {
-  request.board.archived = false
-  await request.board.save()
-  emitBoardUpdate(request.app.locals.io, request.workspace._id, request.board._id, 'board:restored', { boardId: request.board._id })
-  response.json({ board: request.board })
+  const board = await setBoardArchived({ board: request.board, actor: request.user._id, archived: false })
+  emitBoardUpdate(request.app.locals.io, request.workspace._id, board._id, 'board:restored', { boardId: board._id })
+  response.json({ board })
 }))
 
 router.use((_request, _response, next) => next(new HttpError(404, 'Route not found.')))

@@ -9,6 +9,7 @@ const mongoUri = process.env.MONGODB_URI
 
 if (!mongoUri) throw new Error('MONGODB_URI is required.')
 if (!process.env.JWT_SECRET) throw new Error('JWT_SECRET is required.')
+if (!process.env.API_KEY) throw new Error('API_KEY is required.')
 
 mongoose.set('strictQuery', true)
 

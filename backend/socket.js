@@ -70,7 +70,10 @@ export function createSocketServer(httpServer) {
     socket.on('card:editing', ({ boardId, cardId, editing }) => {
       if (socket.data.boardIds.has(String(boardId))) {
         socket.to(`board:${boardId}`).emit('card:editing', {
-          boardId, cardId, editing: Boolean(editing), user: socket.data.user,
+          boardId,
+          cardId,
+          editing: Boolean(editing),
+          userName: socket.data.user.name,
         })
       }
     })

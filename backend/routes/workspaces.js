@@ -3,6 +3,7 @@ import { createHash, randomBytes } from 'node:crypto'
 import Workspace from '../models/Workspace.js'
 import Invitation from '../models/Invitation.js'
 import User from '../models/User.js'
+import Board from '../models/Board.js'
 import { HttpError, asyncRoute } from '../lib/errors.js'
 import { requireAuth, loadWorkspace, requireRole } from '../middleware/auth.js'
 import { disconnectWorkspaceMember } from '../lib/realtime.js'
@@ -21,7 +22,17 @@ router.post('/', asyncRoute(async (request, response) => {
     name: request.body.name.trim(),
     members: [{ user: request.user._id, role: 'Owner' }],
   })
-  response.status(201).json({ workspace })
+  const board = await Board.create({
+    workspace: workspace._id,
+    title: 'My board',
+    lists: [
+      { id: 'todo', title: 'To do', position: 0, archived: false },
+      { id: 'progress', title: 'In progress', position: 1, archived: false },
+      { id: 'review', title: 'In review', position: 2, archived: false },
+      { id: 'done', title: 'Done', position: 3, archived: false },
+    ],
+  })
+  response.status(201).json({ workspace, board })
 }))
 
 router.get('/:workspaceId', loadWorkspace, (request, response) => response.json({ workspace: request.workspace }))
@@ -58,6 +69,21 @@ router.post('/:workspaceId/invitations', loadWorkspace, requireRole('Admin'), as
   })
 }))
 
+router.get('/:workspaceId/members', loadWorkspace, requireRole('Admin'), asyncRoute(async (request, response) => {
+  const users = await User.find({
+    _id: { $in: request.workspace.members.map((member) => member.user) },
+  }).select('name email').lean()
+  const usersById = new Map(users.map((user) => [String(user._id), user]))
+  response.json({
+    members: request.workspace.members.map((member) => ({
+      id: String(member.user),
+      role: member.role,
+      name: usersById.get(String(member.user))?.name || 'Unknown user',
+      email: usersById.get(String(member.user))?.email || '',
+    })),
+  })
+}))
+
 router.post('/invitations/:token/accept', asyncRoute(async (request, response) => {
   const tokenHash = createHash('sha256').update(request.params.token).digest('hex')
   const invitation = await Invitation.findOne({
@@ -90,18 +116,22 @@ router.delete('/:workspaceId/invitations/:invitationId', loadWorkspace, requireR
   response.status(204).end()
 }))
 
-router.patch('/:workspaceId/members/:userId', loadWorkspace, requireRole('Owner'), asyncRoute(async (request, response) => {
+router.patch('/:workspaceId/members/:userId', loadWorkspace, requireRole('Admin'), asyncRoute(async (request, response) => {
   const role = request.body.role
   if (!['Admin', 'Member', 'Viewer'].includes(role)) throw new HttpError(400, 'Invalid role.')
   const member = request.workspace.members.find((item) => String(item.user) === request.params.userId)
   if (!member) throw new HttpError(404, 'Member not found.')
+  if (member.role === 'Owner') throw new HttpError(403, 'The workspace owner cannot be changed.')
   member.role = role
   await request.workspace.save()
   response.json({ member })
 }))
 
-router.delete('/:workspaceId/members/:userId', loadWorkspace, requireRole('Owner'), asyncRoute(async (request, response) => {
+router.delete('/:workspaceId/members/:userId', loadWorkspace, requireRole('Admin'), asyncRoute(async (request, response) => {
   if (request.params.userId === String(request.user._id)) throw new HttpError(400, 'The owner cannot remove themselves.')
+  const target = request.workspace.members.find((member) => String(member.user) === request.params.userId)
+  if (!target) throw new HttpError(404, 'Member not found.')
+  if (target.role === 'Owner') throw new HttpError(403, 'The workspace owner cannot be removed.')
   const before = request.workspace.members.length
   request.workspace.members = request.workspace.members.filter((member) => String(member.user) !== request.params.userId)
   if (request.workspace.members.length === before) throw new HttpError(404, 'Member not found.')

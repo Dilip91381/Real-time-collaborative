@@ -10,6 +10,7 @@ const listSchema = new mongoose.Schema({
 const commentSchema = new mongoose.Schema({
   id: { type: String, required: true },
   author: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
+  authorName: { type: String, default: '' },
   body: { type: String, required: true, trim: true },
   createdAt: { type: Date, default: Date.now },
 }, { _id: false })
