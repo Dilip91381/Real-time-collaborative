@@ -360,7 +360,11 @@ export default function App() {
   useEffect(() => {
     if (DEMO_MODE) return
     if (!token || !workspaceId || !boardId) return
-    request(boardPath(workspaceId, boardId)).then((value) => setBoard(boardFrom(value))).catch((error) => setFatalError(error.message))
+    let active = true
+    request(boardPath(workspaceId, boardId))
+      .then((value) => { if (active) setBoard(boardFrom(value)) })
+      .catch((error) => { if (active) setFatalError(error.message) })
+    return () => { active = false }
   }, [token, workspaceId, boardId])
 
   useEffect(() => {
@@ -424,17 +428,23 @@ export default function App() {
           }],
         })
         const result = replay.results[0]
-        if (result.status === 'conflict' || result.status === 'failed') {
-          notify(result.error || 'An offline change could not be synced.')
-        } else {
-          setBoard(await request(boardPath(workspaceId, boardId)))
+        if (!result || result.status === 'conflict' || result.status === 'failed') {
+          // Keep this operation and all later operations. Never silently discard
+          // a user's offline work when the server rejects or conflicts with it.
+          pending.push(operation, ...queue.slice(queue.indexOf(operation) + 1))
+          notify(result?.error || 'An offline change could not be synced. Your change remains saved locally.')
+          if (result?.status === 'conflict') {
+            request(boardPath(workspaceId, boardId)).then((value) => setBoard(boardFrom(value))).catch(() => {})
+          }
+          break
         }
+        const refreshed = await request(boardPath(workspaceId, boardId))
+        setBoard(boardFrom(refreshed))
       } catch (error) {
-        if (!error.status) pending.push(operation)
-        else {
-          notify(`A saved change was rejected: ${error.message}`)
-          if (error.status === 409) request(boardPath(workspaceId, boardId)).then(setBoard).catch(() => {})
-        }
+        pending.push(operation, ...queue.slice(queue.indexOf(operation) + 1))
+        notify(`A saved change is still waiting to sync: ${error.message}`)
+        if (error.status === 409) request(boardPath(workspaceId, boardId)).then((value) => setBoard(boardFrom(value))).catch(() => {})
+        break
       }
     }
     localStorage.setItem(queueKey, JSON.stringify(pending))

@@ -247,7 +247,7 @@
 }
 
 body {
-  min-width: 360px;
+  min-width: 320px;
   background:
     radial-gradient(ellipse at 12% 18%, #26345d 0, transparent 38%),
     radial-gradient(ellipse at 88% 82%, #142d3d 0, transparent 35%),
