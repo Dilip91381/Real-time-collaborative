@@ -1,0 +1,9 @@
+Taskflow backend source patch
+
+Applied compatibility fix:
+- models/Board.js checklist item schema now uses `text`, matching the React frontend's checklist shape `{ id, text, done }`.
+
+Important:
+- This patch addresses a frontend/backend checklist field mismatch.
+- It does NOT prove that the reported signup HTTP 502 is fixed. The uploaded source contains the signup route, but the runtime .env and server error log were not included, and the 502 could not be reproduced here.
+- Keep your existing .env file private. Do not overwrite it.
