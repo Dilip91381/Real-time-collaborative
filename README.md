@@ -1,6 +1,7 @@
-# Taskflow
+# Real-time-collaborative
 
-Taskflow is a collaborative task board built for teams that need to work together in real time. It uses React on the frontend, Express and Socket.IO on the backend, and MongoDB for storage.
+
+Real-time-collaborative is a collaborative task board built for teams that need to work together in real time. It uses React on the frontend, Express and Socket.IO on the backend, and MongoDB for storage.
 
 You can create workspaces, invite teammates, organize cards across Kanban lists, and see changes update live. Taskflow also handles offline edits, role-based permissions, notifications, and activity history.
 
